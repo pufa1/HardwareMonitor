@@ -40,9 +40,12 @@ plugins/*.dll
 "@ | Set-Content -Encoding ASCII ".gitignore"
 
 git add --all
-git commit -m "Initialize Hardware Monitor release sources`n`nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) {
-    throw "Git commit failed."
+    git commit -m "Initialize Hardware Monitor release sources`n`nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Git commit failed."
+    }
 }
 
 if (git tag --list $Tag) {
