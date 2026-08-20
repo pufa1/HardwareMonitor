@@ -1,0 +1,25 @@
+# Build output
+/build*/
+/out/
+*.obj
+*.pdb
+*.ilk
+*.ipdb
+*.iobj
+*.lib
+*.exp
+*.exe
+*.dll
+*.zip
+
+# Local runtime state
+service.log*
+crashdumps/
+sessions/
+plugins/*.dll
+
+# IDE and local files
+.vs/
+.idea/
+*.user
+*.suo

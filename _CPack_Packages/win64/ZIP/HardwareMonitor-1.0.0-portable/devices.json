@@ -1,0 +1,40 @@
+{
+  "devices": [
+    {
+      "vid": 0,
+      "pid": 0,
+      "usage_page": 1,
+      "usage": 6,
+      "name": "Magnetic Keyboard",
+      "type": "magnetic_keyboard",
+      "rt_report_id": 1,
+      "rt_length": 4,
+      "rt_offset": 1,
+      "capabilities": 3
+    },
+    {
+      "vid": 0,
+      "pid": 0,
+      "usage_page": 1,
+      "usage": 2,
+      "name": "Optical Gaming Mouse",
+      "type": "optical_mouse",
+      "lod_report_id": 1,
+      "lod_length": 3,
+      "lod_offset": 1,
+      "capabilities": 4
+    },
+    {
+      "vid": 0,
+      "pid": 0,
+      "usage_page": 65280,
+      "usage": 1,
+      "name": "RGB Lighting Controller",
+      "type": "lighting_controller",
+      "rgb_report_id": 4,
+      "rgb_length": 7,
+      "rgb_offset": 1,
+      "capabilities": 8
+    }
+  ]
+}
