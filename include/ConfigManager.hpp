@@ -5,6 +5,7 @@
 #include <mutex>
 #include <vector>
 
+#include "DriverBridge.hpp"
 #include "TelemetryManager.hpp"
 
 namespace hardware_monitor {
@@ -39,6 +40,9 @@ struct MonitorConfiguration {
     std::uint32_t websocketIntervalMilliseconds = 250;
     std::wstring httpAuthToken;
     std::wstring httpAllowedOrigins = L"http://127.0.0.1,http://localhost";
+    bool unsafePowerTuningOverride = false;
+    PowerLimitSettings powerLimits{};
+    std::vector<VoltageCurveOffset> voltageCurveOffsets;
     std::vector<DeviceTarget> targets;
     std::vector<AutoProfileMapping> autoProfiles;
     std::vector<FanCurveChannel> fanCurves{FanCurveChannel{}};

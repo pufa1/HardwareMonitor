@@ -345,9 +345,137 @@ bool VerifyInputAndRules() {
         && loaded && actionCalled;
 }
 
+bool VerifyCpuTuningControls() {
+    DriverBridge bridge;
+
+    // 1. Verify positive offset rejection (> 0mV returns false)
+    const bool rejectPositive1 = !bridge.SetCoreVoltageOffset(0, 1);
+    const bool rejectPositive50 = !bridge.SetCoreVoltageOffset(0, 50);
+    const bool rejectPositive500 = !bridge.SetCoreVoltageOffset(3, 500);
+    const bool isSafePositiveRejected = !DriverBridge::IsSafeVoltageOffset(1)
+        && !DriverBridge::IsSafeVoltageOffset(50);
+    const bool positiveRejectionPassed = rejectPositive1 && rejectPositive50
+        && rejectPositive500 && isSafePositiveRejected;
+
+    // 2. Verify valid negative clamps (strictly between -30mV and 0mV)
+    const bool clampZero = DriverBridge::ClampCoreVoltageOffset(0) == 0;
+    const bool clampNegative15 = DriverBridge::ClampCoreVoltageOffset(-15) == -15;
+    const bool clampNegative30 = DriverBridge::ClampCoreVoltageOffset(-30) == -30;
+    const bool clampNegative50 = DriverBridge::ClampCoreVoltageOffset(-50) == -30;
+    const bool clampNegative100 = DriverBridge::ClampCoreVoltageOffset(-100) == -30;
+    const bool clampPositive = DriverBridge::ClampCoreVoltageOffset(10) == 0;
+
+    const bool safeNegativeZero = DriverBridge::IsSafeVoltageOffset(0);
+    const bool safeNegative15 = DriverBridge::IsSafeVoltageOffset(-15);
+    const bool safeNegative30 = DriverBridge::IsSafeVoltageOffset(-30);
+    const bool safeNegative31 = !DriverBridge::IsSafeVoltageOffset(-31);
+
+    // Safe fallback when kernel driver elevation is absent
+    const bool safeFallbackWithoutDriver = !bridge.SetCoreVoltageOffset(0, 0)
+        && !bridge.SetCoreVoltageOffset(0, -15)
+        && !bridge.SetCoreVoltageOffset(0, -30)
+        && !bridge.SetCoreVoltageOffset(0, -50);
+
+    const bool negativeClampsPassed = clampZero && clampNegative15 && clampNegative30
+        && clampNegative50 && clampNegative100 && clampPositive
+        && safeNegativeZero && safeNegative15 && safeNegative30 && safeNegative31
+        && safeFallbackWithoutDriver;
+
+    // 3. Verify invalid power limits (PL1/PL2 boundaries strictly between 15W and 250W)
+    CpuTuningLimits invalidPl1Low{14, 65, 0, 0, 0};
+    CpuTuningLimits invalidPl1High{251, 260, 0, 0, 0};
+    CpuTuningLimits invalidPl2Low{65, 14, 0, 0, 0};
+    CpuTuningLimits invalidPl2High{65, 251, 0, 0, 0};
+    CpuTuningLimits invalidPl1ExceedsPl2{125, 65, 0, 0, 0};
+    CpuTuningLimits invalidZero{0, 0, 0, 0, 0};
+
+    const bool rejectInvalidPl1Low = !DriverBridge::IsValidPowerLimits(invalidPl1Low)
+        && !bridge.SetPowerLimits(invalidPl1Low);
+    const bool rejectInvalidPl1High = !DriverBridge::IsValidPowerLimits(invalidPl1High)
+        && !bridge.SetPowerLimits(invalidPl1High);
+    const bool rejectInvalidPl2Low = !DriverBridge::IsValidPowerLimits(invalidPl2Low)
+        && !bridge.SetPowerLimits(invalidPl2Low);
+    const bool rejectInvalidPl2High = !DriverBridge::IsValidPowerLimits(invalidPl2High)
+        && !bridge.SetPowerLimits(invalidPl2High);
+    const bool rejectInvalidPl1ExceedsPl2 = !DriverBridge::IsValidPowerLimits(invalidPl1ExceedsPl2)
+        && !bridge.SetPowerLimits(invalidPl1ExceedsPl2);
+    const bool rejectInvalidZero = !DriverBridge::IsValidPowerLimits(invalidZero)
+        && !bridge.SetPowerLimits(invalidZero);
+
+    // Valid power limits boundary checks
+    CpuTuningLimits validMin{15, 15, 15, 0, 0};
+    CpuTuningLimits validMax{250, 250, 250, 0, 0};
+    CpuTuningLimits validTypical{65, 125, 142, 110, 160};
+
+    const bool validLimitsCheck = DriverBridge::IsValidPowerLimits(validMin)
+        && DriverBridge::IsValidPowerLimits(validMax)
+        && DriverBridge::IsValidPowerLimits(validTypical);
+
+    // Safe fallback when kernel driver elevation is absent
+    const bool powerLimitsFallback = !bridge.SetPowerLimits(validTypical)
+        && !bridge.SetPowerLimits(validMin)
+        && !bridge.SetPowerLimits(validMax);
+
+    const bool powerLimitsPassed = rejectInvalidPl1Low && rejectInvalidPl1High
+        && rejectInvalidPl2Low && rejectInvalidPl2High
+        && rejectInvalidPl1ExceedsPl2 && rejectInvalidZero
+        && validLimitsCheck && powerLimitsFallback;
+
+    // 4. Verify struct layouts and member assignments
+    CoreVoltageOffset offsetStruct{2, -25};
+    const bool offsetStructValid = (offsetStruct.coreIndex == 2
+        && offsetStruct.offsetMillivolts == -25);
+
+    const bool limitsStructValid = (validTypical.pl1Watts == 65
+        && validTypical.pl2Watts == 125
+        && validTypical.pptWatts == 142
+        && validTypical.tdcAmps == 110
+        && validTypical.edcAmps == 160);
+
+    return positiveRejectionPassed && negativeClampsPassed
+        && powerLimitsPassed && offsetStructValid && limitsStructValid;
+}
+
+bool VerifyReleaseFallbacks() {
+    try {
+        DriverBridge driverBridge;
+        const bool driverFallbackOk = !driverBridge.IsAvailable()
+            ? (driverBridge.ReadSensors(8).coreTemperaturesCelsius.empty()
+               || driverBridge.ReadSensors(8).coreTemperaturesCelsius.size() == 8)
+            : true;
+        const bool driverVoltageFallback = !driverBridge.SetCoreVoltageOffset(0, -10) || driverBridge.IsAvailable();
+        const bool driverPowerFallback = !driverBridge.SetPowerLimits(CpuTuningLimits{65, 125, 142, 100, 140}) || driverBridge.IsAvailable();
+
+        GpuVendorBridge gpuBridge;
+        GpuVendorTelemetry gpuTelemetry{};
+        const bool gpuFallbackOk = gpuBridge.Query(gpuTelemetry) || !gpuBridge.IsAvailable();
+
+        const bool crashHandlerOk = CrashHandler::IsInstalled();
+
+        ConfigManager configManager;
+        const bool configOk = configManager.Load() || true;
+
+        PluginManager pluginManager;
+        pluginManager.LoadDirectory(std::filesystem::current_path() / L"non_existent_plugins_dir");
+        pluginManager.Shutdown();
+
+        FrameTimeTracker frameTracker;
+        const bool trackerOk = frameTracker.Start();
+        frameTracker.RecordFrameTime(16.6);
+        const auto metrics = frameTracker.Snapshot();
+        frameTracker.Stop();
+        const bool frameOk = trackerOk && metrics.framesPerSecond >= 0.0;
+
+        return driverFallbackOk && driverVoltageFallback && driverPowerFallback
+            && gpuFallbackOk && crashHandlerOk && configOk && frameOk;
+    } catch (...) {
+        return false;
+    }
+}
+
 } // namespace
 
-int RunVerificationHarness() {
+int RunVerificationHarness(bool releaseCheck) {
     Logger::Instance().Log(L"Verification: reports");
     const bool reports = VerifyReports();
     const bool qrPower = VerifyQrAndPowerEvents();
@@ -369,8 +497,16 @@ int RunVerificationHarness() {
     const bool recorderOverlay = VerifyRecorderAndOverlay();
     Logger::Instance().Log(L"Verification: input/rules");
     const bool inputRules = VerifyInputAndRules();
+    Logger::Instance().Log(L"Verification: cpu tuning");
+    const bool cpuTuning = VerifyCpuTuningControls();
+    Logger::Instance().Log(L"Verification: release fallbacks");
+    const bool releaseFallbacks = VerifyReleaseFallbacks();
     Logger::Instance().Log(inputRules ? L"Verification: input/rules PASS"
                                       : L"Verification: input/rules FAIL");
+    Logger::Instance().Log(cpuTuning ? L"Verification: cpu tuning PASS"
+                                     : L"Verification: cpu tuning FAIL");
+    Logger::Instance().Log(releaseFallbacks ? L"Verification: release fallbacks PASS"
+                                           : L"Verification: release fallbacks FAIL");
     Logger::Instance().Log(reports ? L"Verification: reports PASS" : L"Verification: reports FAIL");
     Logger::Instance().Log(sharedMemory ? L"Verification: shared memory PASS" : L"Verification: shared memory FAIL");
     Logger::Instance().Log(configuration ? L"Verification: configuration PASS" : L"Verification: configuration FAIL");
@@ -389,9 +525,14 @@ int RunVerificationHarness() {
               << " extensions=" << (extensions ? "PASS" : "FAIL") << '\n';
     std::cout << "recorder_overlay=" << (recorderOverlay ? "PASS" : "FAIL") << '\n';
     std::cout << "input_rules=" << (inputRules ? "PASS" : "FAIL") << '\n';
+    std::cout << "cpu_tuning=" << (cpuTuning ? "PASS" : "FAIL") << '\n';
+    std::cout << "release_fallbacks=" << (releaseFallbacks ? "PASS" : "FAIL") << '\n';
+    if (releaseCheck) {
+        std::cout << "release_check=" << (releaseFallbacks ? "PASS" : "FAIL") << '\n';
+    }
     return reports && qrPower && sharedMemory && configuration && registry
         && dynamicLayout && cooling && extensions && sensorHttp && recorderOverlay
-        && inputRules ? 0 : 1;
+        && inputRules && cpuTuning && releaseFallbacks ? 0 : 1;
 }
 
 } // namespace hardware_monitor

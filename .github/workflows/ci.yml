@@ -1,48 +1,99 @@
-name: HardwareMonitor CI
+﻿name: CI/CD Pipeline
 
 on:
   push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
   pull_request:
-  workflow_dispatch:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+env:
+  SKIP_SIGNING: '1'
+  DISABLE_CODE_SIGNING: '1'
+  CMAKE_BUILD_TYPE: Release
 
 jobs:
-  windows-release:
+  build-test-release:
+    name: Build, Test & Package (MSVC x64)
     runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: ilammy/msvc-dev-cmd@v1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Ninja
+        uses: ninja-build/setup-ninja@v1
+
+      - name: Setup MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - name: Configure
-        shell: pwsh
-        run: cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build
-        shell: pwsh
-        run: cmake --build build-ci --config Release --parallel
-
-      - name: Verify
+      - name: Configure CMake
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "$PWD\build-ci\HardwareMonitor.exe" `
-            -ArgumentList "--verify" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Verification failed with exit code $($p.ExitCode)" }
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -S .
 
-      - name: Sign local test binaries
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'push'
-        shell: pwsh
-        run: cmake --build build-ci --target sign_target --config Release
-
-      - name: Package portable ZIP
+      - name: Build Targets
         shell: pwsh
         run: |
-          cmake --install build-ci --prefix package
-          cpack --config build-ci\CPackConfig.cmake -G ZIP
+          cmake --build build --config Release --target HardwareMonitor HardwareMonitorOverlay sample_fan_plugin
 
-      - name: Upload portable artifact
+      - name: Run Verification Harness & Release Check
+        shell: pwsh
+        run: |
+          $exePath = "build/HardwareMonitor.exe"
+          if (-not (Test-Path $exePath)) {
+              $exePath = "build/bin/HardwareMonitor.exe"
+          }
+          if (-not (Test-Path $exePath)) {
+              Write-Error "HardwareMonitor.exe binary not found for verification."
+              exit 1
+          }
+          Write-Host "Running verification suite with $exePath..."
+          & $exePath --verify --release-check
+          if ($LASTEXITCODE -ne 0) {
+              Write-Error "Verification harness failed with exit code $LASTEXITCODE."
+              exit $LASTEXITCODE
+          }
+
+      - name: Package Release Distribution (CPack)
+        shell: pwsh
+        run: |
+          cpack -G ZIP -C Release -B build --config build/CPackConfig.cmake
+          $zip = Get-ChildItem -Path "build" -Filter "*.zip" | Select-Object -First 1
+          if (-not $zip) {
+              Write-Error "CPack failed to produce a release ZIP package."
+              exit 1
+          }
+          Write-Host "Generated release package: $($zip.FullName)"
+          "PACKAGE_PATH=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PACKAGE_NAME=$($zip.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HardwareMonitor-portable-windows
-          path: HardwareMonitor-*.zip
+          name: ${{ env.PACKAGE_NAME || 'HardwareMonitor-portable' }}
+          path: ${{ env.PACKAGE_PATH || 'build/*.zip' }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.PACKAGE_PATH }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

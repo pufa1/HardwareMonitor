@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <optional>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -14,6 +15,7 @@
 #include <cstdio>
 
 #include "ConfigManager.hpp"
+#include "DriverBridge.hpp"
 #include "Benchmark.hpp"
 #include "CrashHandler.hpp"
 #include "ConsoleMonitor.hpp"
@@ -87,6 +89,25 @@ bool ParseVidPid(std::wstring_view value, std::uint16_t& vid, std::uint16_t& pid
     }
 }
 
+std::string HandleCurveOffsetCommand(hardware_monitor::DriverBridge& bridge,
+                                     std::string_view command) {
+    if (command.rfind("set-curve-offset ", 0) != 0) {
+        return {};
+    }
+    std::istringstream stream(std::string(command.substr(17)));
+    unsigned long core = 0;
+    long offset = 0;
+    std::string extra;
+    if (!(stream >> core >> offset) || (stream >> extra)
+        || core > UINT32_MAX || offset < -30 || offset > 0) {
+        return "{\"ok\":false,\"error\":\"offset must be between -30mV and 0mV\"}";
+    }
+    const bool applied = bridge.ApplyVoltageCurveOffset(
+        hardware_monitor::VoltageCurveOffset{
+            static_cast<std::uint32_t>(core), static_cast<std::int32_t>(offset)});
+    return applied ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"unsupported or unverified driver\"}";
+}
+
 int RunIpcClient(int argc, wchar_t** argv) {
     std::string command;
     if (argc == 2 && std::wstring(argv[1]) == L"--status") {
@@ -103,11 +124,13 @@ int RunIpcClient(int argc, wchar_t** argv) {
         command = "device-status " + NarrowAscii(argv[2]);
     } else if (argc == 4 && std::wstring(argv[1]) == L"--set-fan") {
         command = "set-fan " + NarrowAscii(argv[2]) + " " + NarrowAscii(argv[3]);
+    } else if (argc == 4 && std::wstring(argv[1]) == L"--set-curve-offset") {
+        command = "set-curve-offset " + NarrowAscii(argv[2]) + " " + NarrowAscii(argv[3]);
     } else if (argc == 2 && std::wstring(argv[1]) == L"--export-metrics") {
         command = "metrics";
     } else {
         AttachToParentConsole();
-        std::cerr << "Usage: HardwareMonitor.exe --status | --export-metrics | --devices | --discover-hid | --show-qr | --rt <mm> | --lod <low|medium|high> | --set-fan <vid:pid> <duty> | --device-status <vid:pid> | --reload-config\n";
+        std::cerr << "Usage: HardwareMonitor.exe --status | --export-metrics | --devices | --discover-hid | --show-qr | --rt <mm> | --lod <low|medium|high> | --set-fan <vid:pid> <duty> | --set-curve-offset <core_id> <offset_mv> | --device-status <vid:pid> | --reload-config\n";
         return 2;
     }
 
@@ -173,6 +196,12 @@ int RunShowQr() {
     AttachToParentConsole();
     hardware_monitor::ConfigManager config;
     config.Load();
+    hardware_monitor::DriverBridge driverBridge;
+    const auto tuningSettings = config.Snapshot();
+    for (const auto& offset : tuningSettings.voltageCurveOffsets) {
+        driverBridge.ApplyVoltageCurveOffset(offset, tuningSettings.unsafePowerTuningOverride);
+    }
+    driverBridge.ApplyPowerLimits(tuningSettings.powerLimits);
     const auto settings = config.Snapshot();
     wchar_t hostName[MAX_COMPUTERNAME_LENGTH + 1]{};
     DWORD hostLength = ARRAYSIZE(hostName);
@@ -291,6 +320,7 @@ int RunHeadlessRuntime(HANDLE stopEvent) {
     raii::UniqueHandle mutex(mutexHandle);
     hardware_monitor::ConfigManager config;
     config.Load();
+    hardware_monitor::DriverBridge driverBridge;
     hardware_monitor::HIDManager hid;
     hardware_monitor::SharedMemoryTelemetry shared;
     hardware_monitor::SessionRecorder recorder;
@@ -352,6 +382,10 @@ int RunHeadlessRuntime(HANDLE stopEvent) {
     hardware_monitor::TelemetryManager telemetry(publish,
         std::chrono::milliseconds(config.Snapshot().pollingIntervalMilliseconds));
     auto commandHandler = [&](std::string_view command) {
+        if (const auto tuningResponse = HandleCurveOffsetCommand(driverBridge, command);
+            !tuningResponse.empty()) {
+            return tuningResponse;
+        }
         if (command == "status") {
             std::lock_guard lock(sampleMutex);
             return ServiceStatusJson(latest);
@@ -532,9 +566,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 result = InstallService();
             } else if (argumentCount == 2 && std::wstring(arguments[1]) == L"--uninstall-service") {
                 result = UninstallService();
-            } else if (argumentCount == 2 && std::wstring(arguments[1]) == L"--verify") {
+            } else if (argumentCount >= 2 && (std::wstring(arguments[1]) == L"--verify"
+                       || std::wstring(arguments[1]) == L"--release-check")) {
                 AttachToParentConsole();
-                result = hardware_monitor::RunVerificationHarness();
+                bool releaseCheck = false;
+                for (int index = 1; index < argumentCount; ++index) {
+                    if (std::wstring(arguments[index]) == L"--release-check") {
+                        releaseCheck = true;
+                    }
+                }
+                result = hardware_monitor::RunVerificationHarness(releaseCheck);
             } else if (argumentCount == 2 && std::wstring(arguments[1]) == L"--monitor") {
                 AttachToParentConsole();
                 result = hardware_monitor::ConsoleMonitor{}.Run();
@@ -587,6 +628,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"Failed to load Hardware Monitor configuration.",
                     L"Hardware Monitor", MB_OK | MB_ICONWARNING);
     }
+
+    hardware_monitor::DriverBridge driverBridge;
+    const auto tuningSettings = configManager.Snapshot();
+    for (const auto& offset : tuningSettings.voltageCurveOffsets) {
+        driverBridge.ApplyVoltageCurveOffset(offset, tuningSettings.unsafePowerTuningOverride);
+    }
+    driverBridge.ApplyPowerLimits(tuningSettings.powerLimits);
 
     hardware_monitor::HIDManager hidManager;
     hardware_monitor::Notifier notifier;
@@ -659,8 +707,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     });
     telemetryManager.Start();
 
-    auto commandHandler = [&trayApplication, &telemetryManager, &configManager](
+    auto commandHandler = [&trayApplication, &telemetryManager, &configManager, &driverBridge](
                               std::string_view command) {
+        if (const auto tuningResponse = HandleCurveOffsetCommand(driverBridge, command);
+            !tuningResponse.empty()) {
+            return tuningResponse;
+        }
         const std::string response = trayApplication.HandleIpcCommand(command);
         if (command.rfind("set-fan-curve ", 0) == 0
             && response.find("\"ok\":true") != std::string::npos) {

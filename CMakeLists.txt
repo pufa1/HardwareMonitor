@@ -77,6 +77,15 @@ add_custom_command(TARGET HardwareMonitor POST_BUILD
     COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/Sign-Binary.ps1"
         -BinaryPath "$<TARGET_FILE:HardwareMonitor>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/config.ini"
+        "$<TARGET_FILE_DIR:HardwareMonitor>/config.ini"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/devices.json"
+        "$<TARGET_FILE_DIR:HardwareMonitor>/devices.json"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/README.txt"
+        "$<TARGET_FILE_DIR:HardwareMonitor>/README.txt"
     VERBATIM)
 
 add_library(sample_fan_plugin SHARED
@@ -134,8 +143,13 @@ install(FILES
     packaging/README.txt
     DESTINATION .
 )
+install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY plugins/sample_fan_plugin/ DESTINATION plugins/sample_fan_plugin)
-install(FILES scripts/Deploy-Package.ps1 DESTINATION scripts)
+install(FILES
+    scripts/Deploy-Package.ps1
+    scripts/Sign-Binary.ps1
+    scripts/Sign-Binaries.ps1
+    DESTINATION scripts)
 
 add_custom_target(deploy_package
     COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass

@@ -303,6 +303,15 @@ void HttpServer::HandleClient(std::uintptr_t rawClient, std::stop_token stopToke
                                     + " " + pointsMatch[1].str() + " "
                                     + hysteresisMatch[1].str() + " " + stepMatch[1].str();
                             }
+                        } else if (action == "set_curve_offset") {
+                            std::regex core("\"core\"\\s*:\\s*([0-9]+)");
+                            std::regex offsetRegex("\"offset_mv\"\\s*:\\s*(-?[0-9]+)");
+                            std::smatch coreMatch, offsetMatch;
+                            if (std::regex_search(command, coreMatch, core)
+                                && std::regex_search(command, offsetMatch, offsetRegex)) {
+                                translated = "set-curve-offset " + coreMatch[1].str()
+                                    + " " + offsetMatch[1].str();
+                            }
                         }
                     }
                     if (commandHandler_ && !translated.empty()) {

@@ -141,6 +141,31 @@ bool ConfigManager::Load() {
 
         const std::wstring key = Trim(line.substr(0, separator));
         const std::wstring value = Trim(line.substr(separator + 1));
+        if (section == L"PowerTuning") {
+            double numeric = 0.0;
+            if (key.rfind(L"curve_offset_core_", 0) == 0
+                && ParseDouble(value, numeric)) {
+                unsigned long core = 0;
+                if (ParseUnsigned(key.substr(18), core)
+                    && core <= UINT32_MAX
+                    && DriverBridge::IsSafeVoltageOffset(
+                        static_cast<std::int32_t>(std::lround(numeric)),
+                        loaded.unsafePowerTuningOverride)) {
+                    loaded.voltageCurveOffsets.push_back(
+                        VoltageCurveOffset{static_cast<std::uint32_t>(core),
+                            static_cast<std::int32_t>(std::lround(numeric))});
+                }
+            } else if (key == L"unsafe_override") {
+                loaded.unsafePowerTuningOverride = value == L"1" || value == L"true";
+            } else if (ParseDouble(value, numeric) && numeric >= 0.0 && numeric <= 1000.0) {
+                if (key == L"ppt_watts") loaded.powerLimits.packagePowerLimitWatts = numeric;
+                else if (key == L"tdc_amps") loaded.powerLimits.sustainedCurrentLimitAmps = numeric;
+                else if (key == L"edc_amps") loaded.powerLimits.burstCurrentLimitAmps = numeric;
+                else if (key == L"pl1_watts") loaded.powerLimits.longDurationPowerLimitWatts = numeric;
+                else if (key == L"pl2_watts") loaded.powerLimits.shortDurationPowerLimitWatts = numeric;
+            }
+            continue;
+        }
         if (section == L"FanCurves") {
             auto channel = std::find_if(loaded.fanCurves.begin(), loaded.fanCurves.end(),
                 [&key](const FanCurveChannel& entry) { return entry.name == Narrow(key); });
@@ -292,6 +317,16 @@ bool ConfigManager::Save() const {
     file << L"websocket_interval_ms=" << configuration.websocketIntervalMilliseconds << L'\n';
     file << L"http_auth_token=" << configuration.httpAuthToken << L'\n';
     file << L"http_allowed_origins=" << configuration.httpAllowedOrigins << L'\n';
+    file << L"\n[PowerTuning]\n";
+    file << L"unsafe_override=" << (configuration.unsafePowerTuningOverride ? 1 : 0) << L'\n';
+    file << L"ppt_watts=" << configuration.powerLimits.packagePowerLimitWatts << L'\n';
+    file << L"tdc_amps=" << configuration.powerLimits.sustainedCurrentLimitAmps << L'\n';
+    file << L"edc_amps=" << configuration.powerLimits.burstCurrentLimitAmps << L'\n';
+    file << L"pl1_watts=" << configuration.powerLimits.longDurationPowerLimitWatts << L'\n';
+    file << L"pl2_watts=" << configuration.powerLimits.shortDurationPowerLimitWatts << L'\n';
+    for (const auto& offset : configuration.voltageCurveOffsets) {
+        file << L"curve_offset_core_" << offset.coreId << L'=' << offset.offsetMillivolts << L'\n';
+    }
     for (const auto& target : configuration.targets) {
         file << L"target=" << std::hex << target.vendorId << L':' << target.productId
              << L':' << (target.rapidTriggerEnabled ? 1 : 0)

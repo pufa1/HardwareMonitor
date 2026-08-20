@@ -31,6 +31,10 @@ canvas{width:100%;height:120px;background:#111820;border-radius:6px}.curve{posit
 <input id="rt" type="range" min=".1" max="6.5" step=".1" value="1"><button onclick="send({action:'set_rt',value:+rt.value})">Apply RT</button>
 <select id="lod"><option>low</option><option selected>medium</option><option>high</option></select>
 <button onclick="send({action:'set_lod',value:lod.value})">Apply LOD</button></section>
+<section><b>Power tuning</b><label>Core <input id="curveCore" type="number" min="0" value="0"></label>
+<label>Curve offset (mV) <input id="curveOffset" type="number" min="-30" max="0" step="1" value="0"></label>
+<button onclick="send({action:'set_curve_offset',core:+curveCore.value,offset_mv:+curveOffset.value})">Apply safe offset</button>
+<small>Only -30mV through 0mV is accepted unless an explicit unsafe driver policy is enabled.</small></section>
 <section><b>Devices</b><div id="devices"></div></section>
 <script>
 let ws,history={cpu:[],gpu:[],temp:[],frame:[],fan:[]},points=[[30,20],[50,40],[70,70],[85,100]],drag=-1;

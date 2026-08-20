@@ -2,6 +2,6 @@
 
 namespace hardware_monitor {
 
-int RunVerificationHarness();
+int RunVerificationHarness(bool releaseCheck = false);
 
 } // namespace hardware_monitor
