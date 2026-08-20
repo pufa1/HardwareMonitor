@@ -23,3 +23,8 @@ plugins/*.dll
 .idea/
 *.user
 *.suo
+
+# Generated packaging and verification artifacts
+_CPack_Packages/
+verify-output.txt
+qr-output.txt
